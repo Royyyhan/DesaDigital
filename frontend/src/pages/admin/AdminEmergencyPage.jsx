@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Eye, MapPin, Search } from 'lucide-react';
 import api from '../../services/api';
 import { formatDate } from '../../utils/formatters';
@@ -9,6 +10,8 @@ import Pagination from '../../components/Pagination';
 import Modal from '../../components/Modal';
 
 export default function AdminEmergencyPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const { showToast } = useToast();
   const [rows, setRows] = useState([]);
   const [meta, setMeta] = useState({ page: 1, totalPages: 1 });
@@ -21,30 +24,57 @@ export default function AdminEmergencyPage() {
   const [statusVal, setStatusVal] = useState('Baru');
   const [catatan, setCatatan] = useState('');
   const [saving, setSaving] = useState(false);
+  const openedReportRef = useRef('');
+  const requestedReportId = searchParams.get('reportId');
 
-  const loadData = (p = page, st = statusFilter, q = search) => {
-    setLoading(true);
+  const loadData = (p = page, st = statusFilter, q = search, showLoader = true) => {
+    if (showLoader) setLoading(true);
     const params = new URLSearchParams({ page: String(p), limit: '10' });
     if (st) params.set('status', st);
     if (q.trim()) params.set('search', q.trim());
     api
       .get(`/admin/emergency?${params.toString()}`)
       .then((res) => {
-        setRows(res.data?.data || []);
+        const nextRows = res.data?.data || [];
+        setRows(nextRows);
         setMeta(res.data?.meta || { page: 1, totalPages: 1 });
+        setDetail((current) => {
+          if (!current) return current;
+          const latest = nextRows.find((row) => row.id === current.id);
+          return latest ? { ...current, ...latest } : current;
+        });
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (showLoader) setLoading(false); });
   };
 
   useEffect(() => {
     loadData(page, statusFilter, search);
   }, [page, statusFilter]);
 
+  useEffect(() => {
+    const intervalId = window.setInterval(() => loadData(page, statusFilter, search, false), 5000);
+    return () => window.clearInterval(intervalId);
+  }, [page, statusFilter, search]);
+
   const openDetail = (item) => {
     setDetail(item);
     setStatusVal(item.status);
     setCatatan(item.catatan_admin || '');
   };
+
+  useEffect(() => {
+    const id = Number(requestedReportId);
+    if (loading || !Number.isInteger(id) || id < 1) return;
+    const openKey = `${id}:${location.key}`;
+    if (openedReportRef.current === openKey) return;
+    openedReportRef.current = openKey;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('reportId');
+    setSearchParams(nextParams, { replace: true });
+    api.get(`/emergency/${id}`)
+      .then((res) => openDetail(res.data?.data))
+      .catch((err) => showToast(err.friendlyMessage || 'Gagal membuka laporan dari notifikasi.', 'error'));
+  }, [loading, requestedReportId, location.key]);
 
   const handleUpdate = async (e) => {
     e.preventDefault();

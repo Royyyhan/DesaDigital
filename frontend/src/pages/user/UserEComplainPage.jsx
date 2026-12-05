@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { MessageSquareWarning, Plus, Send } from 'lucide-react';
 import api from '../../services/api';
 import { formatDate } from '../../utils/formatters';
@@ -9,27 +10,57 @@ import EmptyState from '../../components/EmptyState';
 import Modal from '../../components/Modal';
 
 export default function UserEComplainPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const { showToast } = useToast();
   const [complaints, setComplaints] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [detailItem, setDetailItem] = useState(null);
+  const openedComplaintRef = useRef('');
+  const requestedComplaintId = searchParams.get('complaintId');
 
   const [judul, setJudul] = useState('');
   const [keterangan, setKeterangan] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const loadComplaints = () => {
-    setLoading(true);
-    api
-      .get('/complaints?limit=50')
-      .then((res) => setComplaints(res.data?.data || []))
-      .finally(() => setLoading(false));
+  const loadComplaints = async (showLoader = true) => {
+    if (showLoader) setLoading(true);
+    try {
+      const res = await api.get('/complaints?limit=50');
+      const nextComplaints = res.data?.data || [];
+      setComplaints(nextComplaints);
+      setDetailItem((current) => {
+        if (!current) return current;
+        const latest = nextComplaints.find((item) => item.id === current.id);
+        return latest ? { ...current, ...latest } : current;
+      });
+    } catch {
+      // Pertahankan data yang tampil dan coba lagi pada interval berikutnya.
+    } finally {
+      if (showLoader) setLoading(false);
+    }
   };
 
   useEffect(() => {
     loadComplaints();
+    const intervalId = window.setInterval(() => loadComplaints(false), 5000);
+    return () => window.clearInterval(intervalId);
   }, []);
+
+  useEffect(() => {
+    const id = Number(requestedComplaintId);
+    if (loading || !Number.isInteger(id) || id < 1) return;
+    const openKey = `${id}:${location.key}`;
+    if (openedComplaintRef.current === openKey) return;
+    openedComplaintRef.current = openKey;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('complaintId');
+    setSearchParams(nextParams, { replace: true });
+    api.get(`/complaints/${id}`)
+      .then((res) => setDetailItem(res.data?.data || null))
+      .catch((err) => showToast(err.friendlyMessage || 'Gagal membuka pengaduan dari notifikasi.', 'error'));
+  }, [loading, requestedComplaintId, location.key]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

@@ -18,6 +18,7 @@ SET FOREIGN_KEY_CHECKS = 0;
 -- 1. Tabel users (Warga & Aparat/Admin Desa)
 -- ----------------------------------------------------------------------------
 DROP TABLE IF EXISTS `audit_logs`;
+DROP TABLE IF EXISTS `notifications`;
 DROP TABLE IF EXISTS `gallery_items`;
 DROP TABLE IF EXISTS `village_finances`;
 DROP TABLE IF EXISTS `demographic_statistics`;
@@ -110,11 +111,12 @@ CREATE TABLE `surat_applications` (
   `user_id` BIGINT UNSIGNED NOT NULL,
   `service_type_id` INT UNSIGNED NOT NULL,
   `form_data` JSON NOT NULL,
-  `lampiran_path` VARCHAR(255) NULL,
+  `lampiran_path` TEXT NULL,
   `status` ENUM('Diajukan', 'Sedang Ditinjau', 'Perlu Perbaikan', 'Disetujui', 'Ditolak', 'Selesai') NOT NULL DEFAULT 'Diajukan',
+  `urgensi` VARCHAR(30) NOT NULL DEFAULT 'Tidak mendesak',
   `catatan_admin` TEXT NULL,
   `processed_by` BIGINT UNSIGNED NULL,
-  `document_path` VARCHAR(255) NULL,
+  `document_path` TEXT NULL,
   `submitted_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -314,6 +316,25 @@ CREATE TABLE `audit_logs` (
   KEY `idx_audit_tabel` (`tabel_terkait`),
   KEY `idx_audit_created_at` (`created_at`),
   CONSTRAINT `fk_audit_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ----------------------------------------------------------------------------
+-- 14. Tabel notifications (Notifikasi per akun)
+-- ----------------------------------------------------------------------------
+CREATE TABLE `notifications` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id` BIGINT UNSIGNED NOT NULL,
+  `type` VARCHAR(40) NOT NULL,
+  `title` VARCHAR(150) NOT NULL,
+  `message` VARCHAR(500) NOT NULL,
+  `link` VARCHAR(255) NOT NULL,
+  `entity_type` VARCHAR(40) NULL,
+  `entity_id` BIGINT UNSIGNED NULL,
+  `read_at` TIMESTAMP NULL DEFAULT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_notifications_user_read_created` (`user_id`, `read_at`, `created_at`),
+  CONSTRAINT `fk_notifications_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

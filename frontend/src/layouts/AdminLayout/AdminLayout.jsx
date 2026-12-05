@@ -2,40 +2,24 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
-  BarChart3,
-  BookOpen,
-  Building2,
   ChevronRight,
   FileText,
-  Globe,
   LayoutDashboard,
   LogOut,
   Menu,
   MessageSquareWarning,
-  Newspaper,
-  Settings,
   Shield,
-  ShoppingBag,
-  Users,
-  Wallet,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import NotificationBell from '../../components/NotificationBell';
 
 const ADMIN_MENU = [
   { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/admin/warga', label: 'Manajemen Warga', icon: Users },
   { to: '/admin/surat', label: 'Manajemen E-Surat', icon: FileText },
   { to: '/admin/emergency', label: 'Manajemen Emergency', icon: AlertTriangle },
   { to: '/admin/pengaduan', label: 'Manajemen Pengaduan', icon: MessageSquareWarning },
-  { to: '/admin/market', label: 'Manajemen Market', icon: ShoppingBag },
-  { to: '/admin/berita', label: 'Manajemen Berita', icon: Newspaper },
-  { to: '/admin/edukasi', label: 'Manajemen Edukasi', icon: BookOpen },
-  { to: '/admin/demografi', label: 'Data Demografi', icon: BarChart3 },
-  { to: '/admin/keuangan', label: 'Keuangan Desa', icon: Wallet },
-  { to: '/admin/profil-desa', label: 'Profil Desa', icon: Building2 },
-  { to: '/admin/pengaturan', label: 'Pengaturan', icon: Settings },
 ];
 
 export default function AdminLayout() {
@@ -99,14 +83,6 @@ export default function AdminLayout() {
       </nav>
 
       <div className="p-3 border-t border-slate-800 space-y-2">
-        <Link
-          to="/"
-          onClick={onNavigate}
-          className="flex items-center gap-3 px-3.5 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
-        >
-          <Globe className="w-4 h-4" />
-          <span>Lihat Website Publik</span>
-        </Link>
         <button
           type="button"
           onClick={handleLogout}
@@ -161,6 +137,7 @@ export default function AdminLayout() {
           </div>
 
           <div className="flex items-center gap-3">
+            <NotificationBell variant="light" />
             <div className="text-right hidden sm:block">
               <p className="text-sm font-semibold text-slate-900 leading-tight">{user?.nama}</p>
               <p className="text-[11px] font-medium text-desa-700 uppercase tracking-wider">Aparat Desa (Admin)</p>

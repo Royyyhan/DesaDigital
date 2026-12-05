@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Eye, Search } from 'lucide-react';
 import api from '../../services/api';
 import { formatDate } from '../../utils/formatters';
@@ -9,6 +10,8 @@ import Pagination from '../../components/Pagination';
 import Modal from '../../components/Modal';
 
 export default function AdminPengaduanPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const { showToast } = useToast();
   const [rows, setRows] = useState([]);
   const [meta, setMeta] = useState({ page: 1, totalPages: 1 });
@@ -21,9 +24,11 @@ export default function AdminPengaduanPage() {
   const [statusVal, setStatusVal] = useState('Baru');
   const [tanggapan, setTanggapan] = useState('');
   const [saving, setSaving] = useState(false);
+  const openedComplaintRef = useRef('');
+  const requestedComplaintId = searchParams.get('complaintId');
 
-  const loadData = (p = page, st = statusFilter, q = search) => {
-    setLoading(true);
+  const loadData = (p = page, st = statusFilter, q = search, showLoader = true) => {
+    if (showLoader) setLoading(true);
     const params = new URLSearchParams({ page: String(p), limit: '10' });
     if (st) params.set('status', st);
     if (q.trim()) params.set('search', q.trim());
@@ -31,21 +36,46 @@ export default function AdminPengaduanPage() {
     api
       .get(`/admin/complaints?${params.toString()}`)
       .then((res) => {
-        setRows(res.data?.data || []);
+        const nextRows = res.data?.data || [];
+        setRows(nextRows);
         setMeta(res.data?.meta || { page: 1, totalPages: 1 });
+        setDetail((current) => {
+          if (!current) return current;
+          const latest = nextRows.find((row) => row.id === current.id);
+          return latest ? { ...current, ...latest } : current;
+        });
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (showLoader) setLoading(false); });
   };
 
   useEffect(() => {
     loadData(page, statusFilter, search);
   }, [page, statusFilter]);
 
+  useEffect(() => {
+    const intervalId = window.setInterval(() => loadData(page, statusFilter, search, false), 5000);
+    return () => window.clearInterval(intervalId);
+  }, [page, statusFilter, search]);
+
   const openDetail = (item) => {
     setDetail(item);
     setStatusVal(item.status);
     setTanggapan(item.tanggapan_admin || '');
   };
+
+  useEffect(() => {
+    const id = Number(requestedComplaintId);
+    if (loading || !Number.isInteger(id) || id < 1) return;
+    const openKey = `${id}:${location.key}`;
+    if (openedComplaintRef.current === openKey) return;
+    openedComplaintRef.current = openKey;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('complaintId');
+    setSearchParams(nextParams, { replace: true });
+    api.get(`/complaints/${id}`)
+      .then((res) => openDetail(res.data?.data))
+      .catch((err) => showToast(err.friendlyMessage || 'Gagal membuka pengaduan dari notifikasi.', 'error'));
+  }, [loading, requestedComplaintId, location.key]);
 
   const handleUpdate = async (e) => {
     e.preventDefault();

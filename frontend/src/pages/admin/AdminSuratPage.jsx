@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Download, Eye, Search, Upload } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { Download, Eye, Paperclip, Search, Upload, X } from 'lucide-react';
 import api from '../../services/api';
 import { formatDate } from '../../utils/formatters';
 import { useToast } from '../../contexts/ToastContext';
@@ -11,6 +12,8 @@ import Modal from '../../components/Modal';
 const STATUS_OPTIONS = ['Diajukan', 'Sedang Ditinjau', 'Perlu Perbaikan', 'Disetujui', 'Ditolak', 'Selesai'];
 
 export default function AdminSuratPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const { showToast } = useToast();
   const [rows, setRows] = useState([]);
   const [serviceTypes, setServiceTypes] = useState([]);
@@ -25,15 +28,18 @@ export default function AdminSuratPage() {
   const [detail, setDetail] = useState(null);
   const [newStatus, setNewStatus] = useState('Sedang Ditinjau');
   const [catatanAdmin, setCatatanAdmin] = useState('');
-  const [docFile, setDocFile] = useState(null);
+  const [docFiles, setDocFiles] = useState([]);
+  const [docUploadMode, setDocUploadMode] = useState('append');
   const [saving, setSaving] = useState(false);
+  const openedRequestRef = useRef('');
+  const requestedApplicationId = searchParams.get('applicationId');
 
   useEffect(() => {
     api.get('/surat/types').then((res) => setServiceTypes(res.data?.data || []));
   }, []);
 
-  const loadSurat = (p = page, st = statusFilter, tp = typeFilter, q = search) => {
-    setLoading(true);
+  const loadSurat = (p = page, st = statusFilter, tp = typeFilter, q = search, showLoader = true) => {
+    if (showLoader) setLoading(true);
     const params = new URLSearchParams({ page: String(p), limit: '10' });
     if (st) params.set('status', st);
     if (tp) params.set('service_type_id', tp);
@@ -42,15 +48,26 @@ export default function AdminSuratPage() {
     api
       .get(`/admin/surat?${params.toString()}`)
       .then((res) => {
-        setRows(res.data?.data || []);
+        const nextRows = res.data?.data || [];
+        setRows(nextRows);
         setMeta(res.data?.meta || { page: 1, totalPages: 1 });
+        setDetail((current) => {
+          if (!current) return current;
+          const latest = nextRows.find((row) => row.id === current.id);
+          return latest ? { ...current, ...latest } : current;
+        });
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (showLoader) setLoading(false); });
   };
 
   useEffect(() => {
     loadSurat(page, statusFilter, typeFilter, search);
   }, [page, statusFilter, typeFilter]);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => loadSurat(page, statusFilter, typeFilter, search, false), 5000);
+    return () => window.clearInterval(intervalId);
+  }, [page, statusFilter, typeFilter, search]);
 
   const openDetail = async (id) => {
     try {
@@ -59,11 +76,23 @@ export default function AdminSuratPage() {
       setDetail(d);
       setNewStatus(d.status);
       setCatatanAdmin(d.catatan_admin || '');
-      setDocFile(null);
+      setDocFiles([]);
     } catch (err) {
       showToast(err.friendlyMessage || 'Gagal membuka detail surat.', 'error');
     }
   };
+
+  useEffect(() => {
+    const id = Number(requestedApplicationId);
+    if (loading || !Number.isInteger(id) || id < 1) return;
+    const openKey = `${id}:${location.key}`;
+    if (openedRequestRef.current === openKey) return;
+    openedRequestRef.current = openKey;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('applicationId');
+    setSearchParams(nextParams, { replace: true });
+    openDetail(id);
+  }, [loading, requestedApplicationId, location.key]);
 
   const handleUpdateStatus = async (e) => {
     e.preventDefault();
@@ -84,15 +113,30 @@ export default function AdminSuratPage() {
     }
   };
 
+  const handleSelectDocFiles = (e) => {
+    const picked = Array.from(e.target.files || []);
+    if (picked.length === 0) return;
+    setDocFiles((prev) => {
+      const combined = [...prev, ...picked];
+      if (combined.length > 10) {
+        showToast('Maksimal 10 file dokumen per unggahan.', 'error');
+        return combined.slice(0, 10);
+      }
+      return combined;
+    });
+    e.target.value = '';
+  };
+
   const handleUploadDoc = async (e) => {
     e.preventDefault();
-    if (!detail || !docFile) return;
+    if (!detail || docFiles.length === 0) return;
     setSaving(true);
     try {
       const fd = new FormData();
-      fd.append('document', docFile);
-      await api.post(`/admin/surat/${detail.id}/document`, fd);
-      showToast('Dokumen hasil surat berhasil diunggah & status diset Selesai.');
+      docFiles.forEach((f) => fd.append('document', f));
+      fd.append('mode', docUploadMode);
+      const res = await api.post(`/admin/surat/${detail.id}/document`, fd);
+      showToast(res.data?.message || 'Dokumen hasil surat berhasil diunggah & status diset Selesai.');
       await openDetail(detail.id);
       loadSurat(page, statusFilter, typeFilter, search);
     } catch (err) {
@@ -183,6 +227,7 @@ export default function AdminSuratPage() {
                     <th className="px-4 py-3 font-semibold">Nomor</th>
                     <th className="px-4 py-3 font-semibold">Pemohon</th>
                     <th className="px-4 py-3 font-semibold">Jenis Layanan</th>
+                    <th className="px-4 py-3 font-semibold">Urgensi</th>
                     <th className="px-4 py-3 font-semibold">Tanggal</th>
                     <th className="px-4 py-3 font-semibold">Status</th>
                     <th className="px-4 py-3 font-semibold">Diproses Oleh</th>
@@ -192,7 +237,7 @@ export default function AdminSuratPage() {
                 <tbody className="divide-y divide-slate-100">
                   {rows.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
                         Belum ada pengajuan surat.
                       </td>
                     </tr>
@@ -205,6 +250,7 @@ export default function AdminSuratPage() {
                           <span className="block text-xs text-slate-500 font-mono">{r.pemohon_nik}</span>
                         </th>
                         <td className="px-4 py-3 text-slate-700">{r.nama_layanan}</td>
+                        <td className="px-4 py-3 text-xs font-semibold text-rose-700">{r.urgensi || 'Tidak mendesak'}</td>
                         <td className="px-4 py-3 text-xs text-slate-500">{formatDate(r.submitted_at, true)}</td>
                         <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
                         <td className="px-4 py-3 text-xs text-slate-600">{r.processed_by_nama || '-'}</td>
@@ -248,6 +294,7 @@ export default function AdminSuratPage() {
                 <p className="text-xs text-slate-500">Kontak &amp; Status Saat Ini</p>
                 <p className="text-xs text-slate-700">HP: {detail.pemohon_no_hp}</p>
                 <div className="mt-1"><StatusBadge status={detail.status} /></div>
+                <p className="text-xs font-semibold text-rose-700 mt-1">Urgensi: {detail.urgensi || 'Tidak mendesak'}</p>
               </div>
               <div className="sm:col-span-2 text-xs text-slate-600">
                 Terakhir diperbarui: {formatDate(detail.updated_at, true)} oleh{' '}
@@ -269,28 +316,53 @@ export default function AdminSuratPage() {
             </div>
 
             {/* File Lampiran / Hasil */}
-            <div className="flex flex-wrap gap-3">
-              {detail.lampiran_path && (
-                <a
-                  href={`${apiBase}/surat/${detail.id}/files/lampiran`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  <Download className="w-4 h-4" /> Unduh Lampiran Pemohon
-                </a>
-              )}
-              {detail.document_path && (
-                <a
-                  href={`${apiBase}/surat/${detail.id}/files/document`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl bg-desa-50 text-desa-800 border border-desa-200 px-3.5 py-2 text-xs font-semibold"
-                >
-                  <Download className="w-4 h-4" /> Dokumen Hasil Saat Ini
-                </a>
-              )}
-            </div>
+            {(detail.lampiran_files?.length > 0 || detail.document_files?.length > 0) && (
+              <div className="space-y-3">
+                {detail.lampiran_files?.length > 0 && (
+                  <div>
+                    <p className="text-xs font-bold uppercase text-slate-500 mb-2">
+                      Lampiran Pemohon ({detail.lampiran_files.length} file)
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {detail.lampiran_files.map((f) => (
+                        <a
+                          key={f.index}
+                          href={`${apiBase}/surat/${detail.id}/files/lampiran?index=${f.index}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Download className="w-4 h-4 shrink-0" />
+                          <span className="max-w-[220px] truncate">{f.originalName}</span>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {detail.document_files?.length > 0 && (
+                  <div>
+                    <p className="text-xs font-bold uppercase text-desa-700 mb-2">
+                      Dokumen Hasil Saat Ini ({detail.document_files.length} file)
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {detail.document_files.map((f) => (
+                        <a
+                          key={f.index}
+                          href={`${apiBase}/surat/${detail.id}/files/document?index=${f.index}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 rounded-xl bg-desa-50 text-desa-800 border border-desa-200 px-3.5 py-2 text-xs font-semibold"
+                        >
+                          <Download className="w-4 h-4 shrink-0" />
+                          <span className="max-w-[220px] truncate">{f.originalName}</span>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Form Update Status */}
             <form onSubmit={handleUpdateStatus} className="rounded-2xl border border-slate-200 p-4 space-y-3">
@@ -312,14 +384,15 @@ export default function AdminSuratPage() {
               </div>
               <div>
                 <label htmlFor="adm-s-catatan" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Catatan / Alasan Penolakan / Permintaan Perbaikan
+                  Catatan Aparatur{['Perlu Perbaikan', 'Ditolak'].includes(newStatus) && <span className="text-rose-600"> *</span>}
                 </label>
                 <textarea
                   id="adm-s-catatan"
                   rows={2}
+                  required={['Perlu Perbaikan', 'Ditolak'].includes(newStatus)}
                   value={catatanAdmin}
                   onChange={(e) => setCatatanAdmin(e.target.value)}
-                  placeholder="Tuliskan catatan untuk warga..."
+                  placeholder={['Perlu Perbaikan', 'Ditolak'].includes(newStatus) ? 'Wajib: jelaskan alasan kepada warga...' : 'Tuliskan catatan untuk warga...'}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
@@ -334,19 +407,56 @@ export default function AdminSuratPage() {
 
             {/* Form Unggah Dokumen Hasil Layanan */}
             <form onSubmit={handleUploadDoc} className="rounded-2xl border border-desa-200 bg-desa-50/50 p-4 space-y-3">
-              <h3 className="font-bold text-desa-900">Unggah Dokumen Hasil Pelayanan (PDF/Gambar)</h3>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <h3 className="font-bold text-desa-900">Unggah Dokumen Hasil Pelayanan (Bisa &gt; 1 File PDF/Gambar)</h3>
+                {detail.document_files?.length > 0 && (
+                  <select
+                    aria-label="Mode unggah dokumen"
+                    value={docUploadMode}
+                    onChange={(e) => setDocUploadMode(e.target.value)}
+                    className="rounded-lg border border-desa-300 bg-white px-2.5 py-1 text-xs font-semibold text-desa-900"
+                  >
+                    <option value="append">Tambahkan ke dokumen yang ada</option>
+                    <option value="replace">Ganti seluruh dokumen sebelumnya</option>
+                  </select>
+                )}
+              </div>
               <input
                 type="file"
+                multiple
                 accept=".pdf,.jpg,.jpeg,.png,.webp"
-                onChange={(e) => setDocFile(e.target.files?.[0] || null)}
+                onChange={handleSelectDocFiles}
                 className="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:font-semibold file:bg-desa-700 file:text-white"
               />
+              {docFiles.length > 0 && (
+                <ul className="space-y-1.5">
+                  {docFiles.map((f, idx) => (
+                    <li
+                      key={`${idx}-${f.name}`}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-white border border-desa-200 px-3 py-1.5 text-xs"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <Paperclip className="w-3.5 h-3.5 text-desa-700 shrink-0" />
+                        <span className="truncate font-medium text-slate-800">{f.name}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setDocFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-rose-600 hover:text-rose-800 p-0.5"
+                        aria-label={`Hapus ${f.name}`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
               <button
                 type="submit"
-                disabled={!docFile || saving}
+                disabled={docFiles.length === 0 || saving}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
               >
-                <Upload className="w-3.5 h-3.5" /> Unggah &amp; Tandai Selesai
+                <Upload className="w-3.5 h-3.5" /> Unggah {docFiles.length > 0 ? `${docFiles.length} File ` : ''}&amp; Tandai Selesai
               </button>
             </form>
           </div>

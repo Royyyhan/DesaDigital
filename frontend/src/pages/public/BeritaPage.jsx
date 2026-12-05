@@ -1,159 +1,140 @@
-import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Newspaper, Search } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AlertTriangle, FileText, MessageSquareWarning, Newspaper, Percent, Search } from 'lucide-react';
 import api, { resolveAssetUrl } from '../../services/api';
+import { useAuth } from '../../contexts/AuthContext';
 import { formatDate } from '../../utils/formatters';
 import LoadingState from '../../components/LoadingState';
 import EmptyState from '../../components/EmptyState';
-import Pagination from '../../components/Pagination';
+
+const SERVICES = [
+  { to: '/user/e-surat', title: 'E-Surat', description: 'Ajukan surat dan pantau proses administrasi.', icon: FileText },
+  { to: '/user/emergency', title: 'Layanan Emergensi', description: 'Kirim laporan keadaan darurat kepada aparat desa.', icon: AlertTriangle },
+  { to: '/user/e-complain', title: 'E-Complain Warga', description: 'Sampaikan pengaduan atau masukan kepada desa.', icon: MessageSquareWarning },
+  { to: '/user/e-pajak', title: 'Informasi E-Pajak', description: 'Lihat informasi dan status layanan E-Pajak.', icon: Percent },
+];
 
 export default function BeritaPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [posts, setPosts] = useState([]);
-  const [meta, setMeta] = useState({ page: 1, totalPages: 1 });
+  const { user } = useAuth();
+  const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
-
-  const [kategori, setKategori] = useState(searchParams.get('kategori') || '');
-  const [searchInput, setSearchInput] = useState(searchParams.get('search') || '');
-  const currentPage = Number(searchParams.get('page') || 1);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('');
 
   useEffect(() => {
-    let active = true;
-    setLoading(true);
-    const params = new URLSearchParams();
-    params.set('page', String(currentPage));
-    params.set('limit', '9');
-    if (kategori) params.set('kategori', kategori);
-    else params.set('kategori', '');
-    if (searchParams.get('search')) params.set('search', searchParams.get('search'));
+    api.get('/gallery')
+      .then((res) => setItems(res.data?.data || []))
+      .catch((err) => setError(err.friendlyMessage || 'Berita desa gagal dimuat.'))
+      .finally(() => setLoading(false));
+  }, []);
 
-    api
-      .get(`/posts?${params.toString()}`)
-      .then((res) => {
-        if (!active) return;
-        const items = (res.data?.data || []).filter((p) =>
-          kategori ? p.kategori === kategori : p.kategori === 'berita' || p.kategori === 'pengumuman'
-        );
-        setPosts(items);
-        setMeta(res.data?.meta || { page: 1, totalPages: 1 });
-      })
-      .finally(() => active && setLoading(false));
-
-    return () => {
-      active = false;
-    };
-  }, [kategori, currentPage, searchParams]);
-
-  const handleSearch = (e) => {
-    e.preventDefault();
-    const next = new URLSearchParams(searchParams);
-    if (searchInput.trim()) next.set('search', searchInput.trim());
-    else next.delete('search');
-    next.set('page', '1');
-    setSearchParams(next);
-  };
+  const categories = useMemo(
+    () => [...new Set(items.map((item) => item.kategori).filter(Boolean))],
+    [items]
+  );
+  const visibleItems = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase('id');
+    return items.filter((item) => {
+      const matchesCategory = !category || item.kategori === category;
+      const matchesSearch = !query || `${item.judul} ${item.deskripsi} ${item.kategori}`.toLocaleLowerCase('id').includes(query);
+      return matchesCategory && matchesSearch;
+    });
+  }, [items, category, search]);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      <div className="mb-8">
-        <span className="text-xs font-bold uppercase tracking-wider text-desa-700 inline-flex items-center gap-1.5">
-          <Newspaper className="w-4 h-4" /> Portal Informasi Desa
-        </span>
-        <h1 className="text-3xl font-extrabold text-slate-900 mt-1">Berita &amp; Pengumuman Desa</h1>
-        <p className="text-sm text-slate-600 mt-1">Informasi kegiatan pemerintahan, pembangunan, dan pengumuman resmi untuk warga.</p>
-      </div>
-
-      {/* Filter & Search */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-8 flex flex-col md:flex-row gap-4 items-stretch md:items-center justify-between">
-        <div className="flex flex-wrap gap-2">
-          {[
-            { value: '', label: 'Semua Berita & Pengumuman' },
-            { value: 'berita', label: 'Berita Desa' },
-            { value: 'pengumuman', label: 'Pengumuman' },
-          ].map((tab) => (
-            <button
-              key={tab.value}
-              type="button"
-              onClick={() => {
-                setKategori(tab.value);
-                setSearchParams({ ...(tab.value ? { kategori: tab.value } : {}), page: '1' });
-              }}
-              className={`px-4 py-2 rounded-xl text-sm font-semibold transition-colors ${
-                kategori === tab.value
-                  ? 'bg-desa-700 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+    <div className="min-h-screen bg-slate-50">
+      <header className="bg-white border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <Link to="/" className="font-extrabold text-desa-800 text-lg">DesaDigital</Link>
+          <Link
+            to={user ? (user.role === 'admin' ? '/admin/dashboard' : '/user/dashboard') : '/login'}
+            className="rounded-xl bg-desa-700 hover:bg-desa-800 px-4 py-2 text-sm font-semibold text-white"
+          >
+            {user ? 'Buka Layanan' : 'Login untuk Layanan'}
+          </Link>
         </div>
+      </header>
 
-        <search>
-          <form onSubmit={handleSearch} className="flex gap-2">
-            <label htmlFor="berita-search" className="sr-only">Cari berita</label>
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                id="berita-search"
-                type="search"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Cari judul berita..."
-                className="w-full md:w-64 rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm"
-              />
-            </div>
-            <button type="submit" className="rounded-xl bg-desa-700 px-4 py-2 text-sm font-semibold text-white hover:bg-desa-800">
-              Cari
-            </button>
-          </form>
-        </search>
-      </div>
-
-      {loading ? (
-        <LoadingState message="Memuat berita desa..." />
-      ) : posts.length === 0 ? (
-        <EmptyState title="Berita tidak ditemukan" description="Coba ubah kata kunci pencarian atau kategori berita." />
-      ) : (
-        <>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {posts.map((post) => (
-              <Link
-                key={post.id}
-                to={`/artikel/${post.slug}`}
-                className="group bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col"
-              >
-                <img
-                  src={resolveAssetUrl(post.gambar || '/uploads/public/berita-default.svg')}
-                  alt={post.judul}
-                  className="w-full h-48 object-cover"
-                />
-                <div className="p-5 flex-1 flex flex-col">
-                  <div className="flex items-center justify-between text-xs text-slate-500 mb-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-desa-50 text-desa-700 font-semibold uppercase">
-                      {post.kategori}
-                    </span>
-                    <span>{formatDate(post.published_at || post.created_at)}</span>
-                  </div>
-                  <h2 className="font-bold text-slate-900 group-hover:text-desa-700 text-lg line-clamp-2">{post.judul}</h2>
-                  <p className="text-sm text-slate-600 mt-2 line-clamp-3 flex-1">{post.ringkasan}</p>
-                </div>
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+        <section className="mb-12" aria-labelledby="services-heading">
+          <div className="mb-5">
+            <h1 id="services-heading" className="text-2xl font-extrabold text-slate-900">Layanan Warga</h1>
+            <p className="text-sm text-slate-600 mt-1">Pilih layanan untuk melanjutkan. Login diperlukan untuk mengakses setiap layanan.</p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {SERVICES.map(({ to, title, description, icon: Icon }) => (
+              <Link key={to} to={to} className="group bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md hover:border-desa-300 transition-all">
+                <span className="w-11 h-11 rounded-xl bg-desa-50 text-desa-700 flex items-center justify-center">
+                  <Icon className="w-5 h-5" />
+                </span>
+                <span className="block font-bold text-slate-900 mt-4 group-hover:text-desa-700">{title}</span>
+                <span className="block text-xs text-slate-600 mt-1">{description}</span>
+                <span className="block text-xs font-semibold text-desa-700 mt-3">Login untuk mengakses</span>
               </Link>
             ))}
           </div>
+        </section>
 
-          <Pagination
-            page={meta.page}
-            totalPages={meta.totalPages}
-            onPageChange={(p) => {
-              const next = new URLSearchParams(searchParams);
-              next.set('page', String(p));
-              setSearchParams(next);
-            }}
-          />
-        </>
-      )}
+        <div className="mb-8">
+          <span className="text-xs font-bold uppercase tracking-wider text-desa-700 inline-flex items-center gap-1.5">
+            <Newspaper className="w-4 h-4" /> Informasi Desa
+          </span>
+          <h2 className="text-3xl font-extrabold text-slate-900 mt-1">Berita dan Kegiatan Desa</h2>
+          <p className="text-sm text-slate-600 mt-1">Informasi dan dokumentasi kegiatan terbaru dari desa.</p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 mb-8 flex flex-col sm:flex-row gap-3">
+          <label className="relative flex-1">
+            <span className="sr-only">Cari berita desa</span>
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Cari berita atau kegiatan..."
+              className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm"
+            />
+          </label>
+          <select
+            aria-label="Filter kategori berita"
+            value={category}
+            onChange={(event) => setCategory(event.target.value)}
+            className="rounded-xl border border-slate-300 px-3 py-2.5 text-sm text-slate-700"
+          >
+            <option value="">Semua kategori</option>
+            {categories.map((itemCategory) => <option key={itemCategory} value={itemCategory}>{itemCategory}</option>)}
+          </select>
+        </div>
+
+        {loading ? (
+          <LoadingState message="Memuat berita desa..." />
+        ) : error ? (
+          <EmptyState title="Berita belum dapat dimuat" description={error} />
+        ) : visibleItems.length === 0 ? (
+          <EmptyState title="Berita tidak ditemukan" description="Belum ada berita yang sesuai dengan pencarian Anda." />
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {visibleItems.map((item) => (
+              <article key={item.id} className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
+                <img
+                  src={resolveAssetUrl(item.gambar || '/uploads/public/berita-default.svg')}
+                  alt={item.judul}
+                  className="w-full h-48 object-cover"
+                />
+                <div className="p-5">
+                  <div className="flex items-center justify-between gap-3 text-xs text-slate-500 mb-2">
+                    <span className="px-2.5 py-1 rounded-full bg-desa-50 text-desa-700 font-semibold">{item.kategori}</span>
+                    <time dateTime={item.tanggal}>{formatDate(item.tanggal || item.created_at)}</time>
+                  </div>
+                  <h2 className="font-bold text-slate-900 text-lg">{item.judul}</h2>
+                  <p className="text-sm text-slate-600 mt-2 whitespace-pre-line">{item.deskripsi}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </main>
     </div>
   );
 }
-

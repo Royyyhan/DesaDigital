@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, LogIn, ShieldCheck, ArrowLeft } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Eye, EyeOff, LogIn, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 
@@ -8,6 +8,7 @@ export default function LoginPage() {
   const { login } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [nik, setNik] = useState('');
   const [password, setPassword] = useState('');
@@ -40,7 +41,8 @@ export default function LoginPage() {
       if (user.role === 'admin') {
         navigate('/admin/dashboard', { replace: true });
       } else {
-        navigate('/user/dashboard', { replace: true });
+        const requestedPath = location.state?.from?.pathname;
+        navigate(requestedPath?.startsWith('/user/') ? requestedPath : '/user/dashboard', { replace: true });
       }
     } catch (err) {
       setServerError(err.friendlyMessage || 'NIK atau password tidak valid.');
@@ -52,22 +54,14 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-gradient-to-br from-desa-900 via-desa-800 to-slate-900 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        <Link
-          to="/"
-          className="inline-flex items-center gap-2 text-sm font-medium text-desa-100 hover:text-white mb-6"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Kembali ke Beranda DesaDigital
-        </Link>
-
         <div className="bg-white rounded-3xl shadow-2xl border border-white/10 p-8">
           <div className="text-center mb-8">
             <div className="mx-auto w-14 h-14 rounded-2xl bg-desa-700 text-white flex items-center justify-center shadow-lg shadow-desa-700/30 mb-4">
               <ShieldCheck className="w-7 h-7" />
             </div>
-            <h1 className="text-2xl font-extrabold text-slate-900">Masuk ke DesaDigital</h1>
+            <h1 className="text-2xl font-extrabold text-slate-900">Masuk ke Layanan Desa</h1>
             <p className="text-sm text-slate-600 mt-1.5">
-              Satu pintu autentikasi untuk Warga Desa dan Aparat Desa.
+              Login terlebih dahulu untuk menggunakan layanan E-Surat, Emergensi, E-Complain, dan informasi E-Pajak.
             </p>
           </div>
 

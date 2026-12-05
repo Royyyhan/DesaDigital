@@ -57,11 +57,9 @@ async function register(req, res, next) {
     );
 
     const newUser = rows[0];
-    issueAuthCookie(res, newUser);
-
     return successResponse(res, {
       statusCode: 201,
-      message: 'Registrasi akun warga berhasil.',
+      message: 'Registrasi berhasil. Silakan login untuk menggunakan layanan.',
       data: { user: newUser },
     });
   } catch (err) {

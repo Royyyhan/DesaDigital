@@ -3,6 +3,7 @@ const { pool } = require('../config/database');
 const { emergencyCreateSchema, emergencyStatusSchema } = require('../validators/schemas');
 const { successResponse, errorResponse, parsePagination } = require('../utils/apiResponse');
 const { recordAuditLog } = require('../utils/auditLogger');
+const { notifyAdmins, notifyUser } = require('../utils/notifications');
 const { toPrivateUploadPath, resolvePrivateFile } = require('../middlewares/upload');
 
 async function listUserEmergency(req, res, next) {
@@ -56,6 +57,15 @@ async function createEmergency(req, res, next) {
     );
 
     const [rows] = await pool.execute('SELECT * FROM emergency_reports WHERE id = ? LIMIT 1', [result.insertId]);
+
+    await notifyAdmins({
+      type: 'new_emergency',
+      title: 'DARURAT: Laporan Emergensi baru',
+      message: `${req.user.nama} mengirim laporan: ${parsed.judul}.`,
+      link: `/admin/emergency?reportId=${result.insertId}`,
+      entityType: 'emergency_report',
+      entityId: result.insertId,
+    });
 
     return successResponse(res, {
       statusCode: 201,
@@ -166,7 +176,7 @@ async function adminUpdateEmergencyStatus(req, res, next) {
     const id = Number(req.params.id);
     const parsed = emergencyStatusSchema.parse(req.body);
 
-    const [existing] = await pool.execute('SELECT id, judul, status FROM emergency_reports WHERE id = ? LIMIT 1', [id]);
+    const [existing] = await pool.execute('SELECT id, user_id, judul, status FROM emergency_reports WHERE id = ? LIMIT 1', [id]);
     if (existing.length === 0) {
       return errorResponse(res, { statusCode: 404, message: 'Laporan emergency tidak ditemukan.' });
     }
@@ -183,6 +193,18 @@ async function adminUpdateEmergencyStatus(req, res, next) {
       recordId: id,
       deskripsi: `Admin memperbarui status emergency "${existing[0].judul}" menjadi ${parsed.status}.`,
     });
+
+    if (parsed.status === 'Selesai' && existing[0].status !== 'Selesai') {
+      await notifyUser({
+        userId: existing[0].user_id,
+        type: 'emergency_completed',
+        title: 'Laporan Emergensi selesai ditindaklanjuti',
+        message: `Laporan "${existing[0].judul}" telah selesai ditindaklanjuti aparat desa.`,
+        link: `/user/emergency?reportId=${id}`,
+        entityType: 'emergency_report',
+        entityId: id,
+      });
+    }
 
     const [updated] = await pool.execute('SELECT * FROM emergency_reports WHERE id = ? LIMIT 1', [id]);
     return successResponse(res, {

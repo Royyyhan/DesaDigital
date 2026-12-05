@@ -2,32 +2,24 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
-  BarChart3,
   FileText,
-  Globe,
-  History,
   Home,
   LogOut,
   Menu,
   MessageSquareWarning,
   Percent,
-  ShoppingBag,
-  User,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import NotificationBell from '../../components/NotificationBell';
 
 const USER_MENU = [
-  { to: '/user/dashboard', label: 'Beranda Warga', icon: Home },
+  { to: '/user/dashboard', label: 'Menu Layanan', icon: Home },
   { to: '/user/e-surat', label: 'Layanan E-Surat', icon: FileText },
   { to: '/user/emergency', label: 'Emergency', icon: AlertTriangle },
   { to: '/user/e-complain', label: 'E-Complain', icon: MessageSquareWarning },
-  { to: '/user/market', label: 'Market UMKM', icon: ShoppingBag },
-  { to: '/user/e-pajak', label: 'E-Pajak', icon: Percent },
-  { to: '/user/statistik', label: 'Demografi & Keuangan', icon: BarChart3 },
-  { to: '/user/riwayat', label: 'Riwayat Aktivitas', icon: History },
-  { to: '/user/profil', label: 'Profil Saya', icon: User },
+  { to: '/user/e-pajak', label: 'Informasi E-Pajak', icon: Percent },
 ];
 
 export default function UserLayout() {
@@ -39,7 +31,7 @@ export default function UserLayout() {
   const handleLogout = async () => {
     await logout();
     showToast('Anda telah keluar dari akun warga.');
-    navigate('/');
+    navigate('/login');
   };
 
   return (
@@ -62,26 +54,14 @@ export default function UserLayout() {
               </div>
               <div>
                 <span className="block font-extrabold text-base leading-tight">DesaDigital</span>
-                <span className="block text-[11px] text-desa-100">Portal Layanan Warga</span>
+              <span className="block text-[11px] text-desa-100">Layanan Warga</span>
               </div>
             </Link>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs sm:text-sm font-medium transition-colors"
-            >
-              <Globe className="w-4 h-4" />
-              <span className="hidden sm:inline">Website Desa</span>
-            </Link>
-            <Link
-              to="/user/profil"
-              className="hidden sm:flex items-center gap-2 rounded-xl bg-white/15 px-3 py-1.5 text-sm font-medium"
-            >
-              <User className="w-4 h-4" />
-              <span className="max-w-[140px] truncate">{user?.nama}</span>
-            </Link>
+            <NotificationBell />
+            <span className="hidden sm:inline text-sm font-medium">{user?.nama}</span>
             <button
               type="button"
               onClick={handleLogout}

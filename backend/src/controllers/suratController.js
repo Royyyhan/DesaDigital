@@ -1,10 +1,48 @@
 const fs = require('fs');
+const path = require('path');
 const { pool } = require('../config/database');
-const { suratCreateSchema, suratStatusSchema } = require('../validators/schemas');
+const { suratCreateSchema, suratStatusSchema, suratUrgencySchema } = require('../validators/schemas');
 const { successResponse, errorResponse, parsePagination } = require('../utils/apiResponse');
 const { safeJsonParse } = require('../utils/slugify');
 const { recordAuditLog } = require('../utils/auditLogger');
+const { notifyAdmins, notifyUser } = require('../utils/notifications');
 const { toPrivateUploadPath, resolvePrivateFile } = require('../middlewares/upload');
+
+function parseFileList(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('[')) {
+    const parsed = safeJsonParse(trimmed, []);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .map((item) => {
+          if (typeof item === 'string') {
+            return { path: item, originalName: path.basename(item), size: null };
+          }
+          if (item && item.path) {
+            return {
+              path: item.path,
+              originalName: item.originalName || path.basename(item.path),
+              size: item.size || null,
+            };
+          }
+          return null;
+        })
+        .filter(Boolean);
+    }
+  }
+  return [{ path: trimmed, originalName: path.basename(trimmed), size: null }];
+}
+
+function serializeUploadedFiles(files, folder) {
+  return files.map((file) => ({
+    path: toPrivateUploadPath(file, folder),
+    originalName: file.originalname || file.filename,
+    size: file.size || null,
+  }));
+}
 
 function formatServiceType(row) {
   return {
@@ -15,11 +53,23 @@ function formatServiceType(row) {
 }
 
 function formatSuratRow(row) {
+  const lampiranList = parseFileList(row.lampiran_path);
+  const documentList = parseFileList(row.document_path);
   return {
     ...row,
     form_data: safeJsonParse(row.form_data, {}),
     persyaratan: row.persyaratan ? safeJsonParse(row.persyaratan, []) : undefined,
     form_schema: row.form_schema ? safeJsonParse(row.form_schema, []) : undefined,
+    lampiran_files: lampiranList.map((f, idx) => ({
+      index: idx,
+      originalName: f.originalName,
+      size: f.size,
+    })),
+    document_files: documentList.map((f, idx) => ({
+      index: idx,
+      originalName: f.originalName,
+      size: f.size,
+    })),
   };
 }
 
@@ -175,12 +225,19 @@ async function createSurat(req, res, next) {
     }
 
     const nomorPengajuan = await generateNomorPengajuan();
-    const lampiranPath = req.file ? toPrivateUploadPath(req.file, 'surat_lampiran') : null;
+    const uploadedFiles = Array.isArray(req.files) && req.files.length > 0
+      ? req.files
+      : req.file
+        ? [req.file]
+        : [];
+    const lampiranPath = uploadedFiles.length > 0
+      ? JSON.stringify(serializeUploadedFiles(uploadedFiles, 'surat_lampiran'))
+      : null;
 
     const [result] = await pool.execute(
-      `INSERT INTO surat_applications (nomor_pengajuan, user_id, service_type_id, form_data, lampiran_path, status)
-       VALUES (?, ?, ?, ?, ?, 'Diajukan')`,
-      [nomorPengajuan, req.user.id, serviceType.id, JSON.stringify(formData), lampiranPath]
+      `INSERT INTO surat_applications (nomor_pengajuan, user_id, service_type_id, form_data, lampiran_path, status, urgensi)
+       VALUES (?, ?, ?, ?, ?, 'Diajukan', ?)`,
+      [nomorPengajuan, req.user.id, serviceType.id, JSON.stringify(formData), lampiranPath, parsed.urgensi]
     );
 
     const [createdRows] = await pool.execute(
@@ -190,6 +247,15 @@ async function createSurat(req, res, next) {
        WHERE sa.id = ? LIMIT 1`,
       [result.insertId]
     );
+
+    await notifyAdmins({
+      type: 'new_surat',
+      title: `Pengajuan E-Surat baru · ${parsed.urgensi}`,
+      message: `${req.user.nama} mengajukan ${serviceType.nama_layanan} (${nomorPengajuan}). Urgensi: ${parsed.urgensi}.`,
+      link: `/admin/surat?applicationId=${result.insertId}`,
+      entityType: 'surat_application',
+      entityId: result.insertId,
+    });
 
     return successResponse(res, {
       statusCode: 201,
@@ -224,6 +290,8 @@ async function updateSuratByUser(req, res, next) {
       });
     }
 
+    const urgensi = suratUrgencySchema.parse(req.body.urgensi || existing.urgensi || 'Tidak mendesak');
+
     const rawFormData = req.body.form_data;
     const formData = typeof rawFormData === 'string'
       ? safeJsonParse(rawFormData, null)
@@ -233,15 +301,40 @@ async function updateSuratByUser(req, res, next) {
       return errorResponse(res, { statusCode: 400, message: 'Data formulir perbaikan wajib diisi.' });
     }
 
-    const newLampiran = req.file ? toPrivateUploadPath(req.file, 'surat_lampiran') : existing.lampiran_path;
+    const existingLampiranList = parseFileList(existing.lampiran_path);
+    const retainedIndexesRaw = req.body.retained_lampiran_indexes;
+    let retainedList = existingLampiranList;
+    if (retainedIndexesRaw !== undefined) {
+      const idxArr = safeJsonParse(retainedIndexesRaw, []);
+      if (Array.isArray(idxArr)) {
+        retainedList = existingLampiranList.filter((_, idx) => idxArr.includes(idx));
+      }
+    }
+
+    const uploadedFiles = Array.isArray(req.files) && req.files.length > 0
+      ? req.files
+      : req.file
+        ? [req.file]
+        : [];
+    const combinedLampiran = [...retainedList, ...serializeUploadedFiles(uploadedFiles, 'surat_lampiran')];
+    const newLampiran = combinedLampiran.length > 0 ? JSON.stringify(combinedLampiran) : null;
     const nextStatus = existing.status === 'Perlu Perbaikan' ? 'Diajukan' : existing.status;
 
     await pool.execute(
       `UPDATE surat_applications
-       SET form_data = ?, lampiran_path = ?, status = ?
+       SET form_data = ?, lampiran_path = ?, status = ?, urgensi = ?
        WHERE id = ?`,
-      [JSON.stringify(formData), newLampiran, nextStatus, id]
+      [JSON.stringify(formData), newLampiran, nextStatus, urgensi, id]
     );
+
+    await notifyAdmins({
+      type: 'updated_surat',
+      title: 'Perbaikan E-Surat dikirim',
+      message: `${req.user.nama} mengirim pembaruan untuk pengajuan ${existing.nomor_pengajuan}.`,
+      link: `/admin/surat?applicationId=${id}`,
+      entityType: 'surat_application',
+      entityId: id,
+    });
 
     const [updated] = await pool.execute(
       `SELECT sa.*, st.nama_layanan, st.kategori AS kategori_layanan
@@ -330,17 +423,17 @@ async function adminUpdateSuratStatus(req, res, next) {
     const parsed = suratStatusSchema.parse(req.body);
 
     const [existingRows] = await pool.execute(
-      'SELECT id, nomor_pengajuan, status FROM surat_applications WHERE id = ? LIMIT 1',
+      'SELECT id, user_id, nomor_pengajuan, status FROM surat_applications WHERE id = ? LIMIT 1',
       [id]
     );
     if (existingRows.length === 0) {
       return errorResponse(res, { statusCode: 404, message: 'Pengajuan surat tidak ditemukan.' });
     }
 
-    if (parsed.status === 'Ditolak' && (!parsed.catatan_admin || parsed.catatan_admin.length < 3)) {
+    if (['Perlu Perbaikan', 'Ditolak'].includes(parsed.status) && (!parsed.catatan_admin || parsed.catatan_admin.trim().length < 3)) {
       return errorResponse(res, {
         statusCode: 400,
-        message: 'Alasan penolakan pada catatan admin wajib diisi saat menolak pengajuan.',
+        message: 'Alasan minimal 3 karakter wajib diisi saat meminta perbaikan atau menolak pengajuan.',
       });
     }
 
@@ -358,6 +451,30 @@ async function adminUpdateSuratStatus(req, res, next) {
       recordId: id,
       deskripsi: `Admin mengubah status surat ${existingRows[0].nomor_pengajuan} dari "${existingRows[0].status}" menjadi "${parsed.status}".`,
     });
+
+    if (parsed.status === 'Selesai' && existingRows[0].status !== 'Selesai') {
+      await notifyUser({
+        userId: existingRows[0].user_id,
+        type: 'surat_completed',
+        title: 'E-Surat selesai diproses',
+        message: `Pengajuan ${existingRows[0].nomor_pengajuan} telah selesai. Buka untuk melihat hasil layanan.`,
+        link: `/user/e-surat?applicationId=${id}`,
+        entityType: 'surat_application',
+        entityId: id,
+      });
+    }
+
+    if (parsed.status === 'Perlu Perbaikan') {
+      await notifyUser({
+        userId: existingRows[0].user_id,
+        type: 'surat_revision',
+        title: 'Pengajuan E-Surat perlu diperbaiki',
+        message: parsed.catatan_admin,
+        link: `/user/e-surat?applicationId=${id}&action=edit`,
+        entityType: 'surat_application',
+        entityId: id,
+      });
+    }
 
     const [updated] = await pool.execute(
       `SELECT sa.*, st.nama_layanan, st.kategori AS kategori_layanan,
@@ -382,19 +499,27 @@ async function adminUpdateSuratStatus(req, res, next) {
 async function adminUploadSuratDocument(req, res, next) {
   try {
     const id = Number(req.params.id);
-    if (!req.file) {
-      return errorResponse(res, { statusCode: 400, message: 'File dokumen hasil layanan wajib diunggah.' });
+    const uploadedFiles = Array.isArray(req.files) && req.files.length > 0
+      ? req.files
+      : req.file
+        ? [req.file]
+        : [];
+
+    if (uploadedFiles.length === 0) {
+      return errorResponse(res, { statusCode: 400, message: 'Minimal satu file dokumen hasil layanan wajib diunggah.' });
     }
 
     const [existingRows] = await pool.execute(
-      'SELECT id, nomor_pengajuan, status FROM surat_applications WHERE id = ? LIMIT 1',
+      'SELECT id, user_id, nomor_pengajuan, status, document_path FROM surat_applications WHERE id = ? LIMIT 1',
       [id]
     );
     if (existingRows.length === 0) {
       return errorResponse(res, { statusCode: 404, message: 'Pengajuan surat tidak ditemukan.' });
     }
 
-    const docPath = toPrivateUploadPath(req.file, 'surat_hasil');
+    const existingDocs = req.body.mode === 'replace' ? [] : parseFileList(existingRows[0].document_path);
+    const combinedDocs = [...existingDocs, ...serializeUploadedFiles(uploadedFiles, 'surat_hasil')];
+    const docPath = JSON.stringify(combinedDocs);
     const nextStatus = req.body.mark_completed === 'false' ? existingRows[0].status : 'Selesai';
 
     await pool.execute(
@@ -409,12 +534,29 @@ async function adminUploadSuratDocument(req, res, next) {
       aktivitas: 'UPLOAD_SURAT_DOCUMENT',
       tabelTerkait: 'surat_applications',
       recordId: id,
-      deskripsi: `Admin mengunggah dokumen hasil layanan untuk pengajuan ${existingRows[0].nomor_pengajuan}.`,
+      deskripsi: `Admin mengunggah ${uploadedFiles.length} dokumen hasil layanan untuk pengajuan ${existingRows[0].nomor_pengajuan}.`,
     });
 
+    if (nextStatus === 'Selesai' && existingRows[0].status !== 'Selesai') {
+      await notifyUser({
+        userId: existingRows[0].user_id,
+        type: 'surat_completed',
+        title: 'E-Surat selesai diproses',
+        message: `Hasil pengajuan ${existingRows[0].nomor_pengajuan} sudah tersedia untuk diunduh.`,
+        link: `/user/e-surat?applicationId=${id}`,
+        entityType: 'surat_application',
+        entityId: id,
+      });
+    }
+
     return successResponse(res, {
-      message: 'Dokumen hasil layanan berhasil diunggah.',
-      data: { id, document_path: docPath, status: nextStatus },
+      message: `${uploadedFiles.length} dokumen hasil layanan berhasil diunggah.`,
+      data: {
+        id,
+        document_path: docPath,
+        document_files: combinedDocs.map((f, idx) => ({ index: idx, originalName: f.originalName, size: f.size })),
+        status: nextStatus,
+      },
     });
   } catch (err) {
     next(err);
@@ -425,6 +567,8 @@ async function downloadSuratFile(req, res, next) {
   try {
     const id = Number(req.params.id);
     const kind = req.params.kind; // 'lampiran' | 'document'
+    const fileIndex = Math.max(0, parseInt(req.query.index, 10) || 0);
+
     const [rows] = await pool.execute(
       'SELECT id, user_id, lampiran_path, document_path, nomor_pengajuan FROM surat_applications WHERE id = ? LIMIT 1',
       [id]
@@ -438,13 +582,19 @@ async function downloadSuratFile(req, res, next) {
       return errorResponse(res, { statusCode: 403, message: 'Anda tidak berhak mengunduh dokumen ini.' });
     }
 
-    const storedPath = kind === 'lampiran' ? surat.lampiran_path : surat.document_path;
-    const fullPath = resolvePrivateFile(storedPath);
-    if (!fullPath || !fs.existsSync(fullPath)) {
+    const rawValue = kind === 'lampiran' ? surat.lampiran_path : surat.document_path;
+    const fileList = parseFileList(rawValue);
+    const entry = fileList[fileIndex];
+    if (!entry) {
       return errorResponse(res, { statusCode: 404, message: 'File dokumen tidak tersedia.' });
     }
 
-    return res.download(fullPath);
+    const fullPath = resolvePrivateFile(entry.path);
+    if (!fullPath || !fs.existsSync(fullPath)) {
+      return errorResponse(res, { statusCode: 404, message: 'File dokumen tidak ditemukan di server.' });
+    }
+
+    return res.download(fullPath, entry.originalName);
   } catch (err) {
     next(err);
   }

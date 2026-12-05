@@ -10,12 +10,10 @@ const { notFoundHandler, errorHandler } = require('./middlewares/errorHandler');
 const { UPLOADS_ROOT } = require('./middlewares/upload');
 
 const authRoutes = require('./routes/authRoutes');
-const userRoutes = require('./routes/userRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
 const suratRoutes = require('./routes/suratRoutes');
 const emergencyRoutes = require('./routes/emergencyRoutes');
 const complaintRoutes = require('./routes/complaintRoutes');
-const marketRoutes = require('./routes/marketRoutes');
-const postRoutes = require('./routes/postRoutes');
 const publicRoutes = require('./routes/publicRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 
@@ -54,12 +52,10 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
-app.use('/api/users', userRoutes);
+app.use('/api/notifications', notificationRoutes);
 app.use('/api/surat', suratRoutes);
 app.use('/api/emergency', emergencyRoutes);
 app.use('/api/complaints', complaintRoutes);
-app.use('/api/products', marketRoutes);
-app.use('/api/posts', postRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api', publicRoutes);
 

@@ -66,8 +66,8 @@ export default function RegisterPage() {
         password: form.password,
         confirmPassword: form.confirmPassword,
       });
-      showToast('Registrasi akun warga berhasil! Selamat datang di DesaDigital.');
-      navigate('/user/dashboard', { replace: true });
+      showToast('Registrasi berhasil. Silakan login untuk menggunakan layanan.');
+      navigate('/login', { replace: true });
     } catch (err) {
       setServerError(err.friendlyMessage || 'Registrasi gagal. Periksa kembali data Anda.');
     } finally {
@@ -79,11 +79,11 @@ export default function RegisterPage() {
     <div className="min-h-screen bg-gradient-to-br from-desa-900 via-desa-800 to-slate-900 flex flex-col justify-center py-10 px-4 sm:px-6 lg:px-8">
       <div className="sm:mx-auto sm:w-full sm:max-w-lg">
         <Link
-          to="/"
+          to="/login"
           className="inline-flex items-center gap-2 text-sm font-medium text-desa-100 hover:text-white mb-6"
         >
           <ArrowLeft className="w-4 h-4" />
-          Kembali ke Beranda DesaDigital
+          Kembali ke Login
         </Link>
 
         <div className="bg-white rounded-3xl shadow-2xl border border-white/10 p-6 sm:p-8">

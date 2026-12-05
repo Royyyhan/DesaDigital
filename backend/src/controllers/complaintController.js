@@ -2,6 +2,7 @@ const { pool } = require('../config/database');
 const { complaintCreateSchema, complaintStatusSchema } = require('../validators/schemas');
 const { successResponse, errorResponse, parsePagination } = require('../utils/apiResponse');
 const { recordAuditLog } = require('../utils/auditLogger');
+const { notifyAdmins, notifyUser } = require('../utils/notifications');
 
 async function listUserComplaints(req, res, next) {
   try {
@@ -52,6 +53,14 @@ async function createComplaint(req, res, next) {
     );
 
     const [rows] = await pool.execute('SELECT * FROM complaints WHERE id = ? LIMIT 1', [result.insertId]);
+    await notifyAdmins({
+      type: 'new_complaint',
+      title: 'E-Complain warga baru',
+      message: `${req.user.nama} mengirim pengaduan: ${parsed.judul}.`,
+      link: `/admin/pengaduan?complaintId=${result.insertId}`,
+      entityType: 'complaint',
+      entityId: result.insertId,
+    });
     return successResponse(res, {
       statusCode: 201,
       message: 'Pengaduan berhasil dikirim.',
@@ -139,7 +148,7 @@ async function adminUpdateComplaintStatus(req, res, next) {
     const id = Number(req.params.id);
     const parsed = complaintStatusSchema.parse(req.body);
 
-    const [existing] = await pool.execute('SELECT id, judul, status FROM complaints WHERE id = ? LIMIT 1', [id]);
+    const [existing] = await pool.execute('SELECT id, user_id, judul, status FROM complaints WHERE id = ? LIMIT 1', [id]);
     if (existing.length === 0) {
       return errorResponse(res, { statusCode: 404, message: 'Pengaduan tidak ditemukan.' });
     }
@@ -156,6 +165,18 @@ async function adminUpdateComplaintStatus(req, res, next) {
       recordId: id,
       deskripsi: `Admin menindaklanjuti pengaduan "${existing[0].judul}" dengan status ${parsed.status}.`,
     });
+
+    if (parsed.status === 'Selesai' && existing[0].status !== 'Selesai') {
+      await notifyUser({
+        userId: existing[0].user_id,
+        type: 'complaint_completed',
+        title: 'E-Complain selesai ditindaklanjuti',
+        message: `Pengaduan "${existing[0].judul}" telah selesai ditindaklanjuti aparat desa.`,
+        link: `/user/e-complain?complaintId=${id}`,
+        entityType: 'complaint',
+        entityId: id,
+      });
+    }
 
     const [updated] = await pool.execute('SELECT * FROM complaints WHERE id = ? LIMIT 1', [id]);
     return successResponse(res, {

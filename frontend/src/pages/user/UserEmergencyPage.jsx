@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, MapPin, Plus, Send } from 'lucide-react';
 import api from '../../services/api';
 import { formatDate } from '../../utils/formatters';
@@ -18,11 +19,15 @@ const JENIS_KEJADIAN = [
 ];
 
 export default function UserEmergencyPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const { showToast } = useToast();
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [detailItem, setDetailItem] = useState(null);
+  const openedReportRef = useRef('');
+  const requestedReportId = searchParams.get('reportId');
 
   const [form, setForm] = useState({
     jenis_kejadian: JENIS_KEJADIAN[0],
@@ -33,17 +38,43 @@ export default function UserEmergencyPage() {
   const [foto, setFoto] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const loadReports = () => {
-    setLoading(true);
-    api
-      .get('/emergency?limit=50')
-      .then((res) => setReports(res.data?.data || []))
-      .finally(() => setLoading(false));
+  const loadReports = async (showLoader = true) => {
+    if (showLoader) setLoading(true);
+    try {
+      const res = await api.get('/emergency?limit=50');
+      const nextReports = res.data?.data || [];
+      setReports(nextReports);
+      setDetailItem((current) => {
+        if (!current) return current;
+        const latest = nextReports.find((item) => item.id === current.id);
+        return latest ? { ...current, ...latest } : current;
+      });
+    } catch {
+      // Pertahankan data yang sudah tampil; pembaruan akan dicoba lagi.
+    } finally {
+      if (showLoader) setLoading(false);
+    }
   };
 
   useEffect(() => {
     loadReports();
+    const intervalId = window.setInterval(() => loadReports(false), 5000);
+    return () => window.clearInterval(intervalId);
   }, []);
+
+  useEffect(() => {
+    const id = Number(requestedReportId);
+    if (loading || !Number.isInteger(id) || id < 1) return;
+    const openKey = `${id}:${location.key}`;
+    if (openedReportRef.current === openKey) return;
+    openedReportRef.current = openKey;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('reportId');
+    setSearchParams(nextParams, { replace: true });
+    api.get(`/emergency/${id}`)
+      .then((res) => setDetailItem(res.data?.data || null))
+      .catch((err) => showToast(err.friendlyMessage || 'Gagal membuka laporan dari notifikasi.', 'error'));
+  }, [loading, requestedReportId, location.key]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

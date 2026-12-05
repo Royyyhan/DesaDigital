@@ -1,6 +1,6 @@
-# DesaDigital — Sistem Informasi & Pelayanan Desa Terpadu
+# Rancang Bangun Platform Digital Berbasis Mobile untuk Tata Kelola Pemerintahan Desa di Kecamatan Bluto
 
-**DesaDigital** adalah aplikasi web full-stack berbasis **React.js + Express.js + MySQL** untuk mendukung keterbukaan informasi publik desa dan pelayanan administrasi digital bagi warga serta perangkat desa dalam satu sistem terintegrasi.
+**DesaDigital** adalah platform layanan pemerintahan desa dengan antarmuka web responsif untuk ponsel dan desktop, berbasis **React.js + Express.js + MySQL**. Fokus layanan warga meliputi E-Surat, Emergensi, E-Complain, dan Informasi E-Pajak; aparatur mengelola pengajuan E-Surat, laporan Emergensi, dan E-Complain.
 
 ---
 
@@ -42,7 +42,7 @@ desadigital/
 │   ├── uploads/               # Penyimpanan file (dipisah antara `public/` dan `private/`)
 │   └── .env.example
 ├── database/
-│   ├── desadigital.sql        # Skema SQL lengkap 13 tabel + seed awal
+│   ├── desadigital.sql        # Skema SQL lengkap 14 tabel + seed awal
 │   └── README.md
 ├── docs/
 │   └── API_DOCUMENTATION.md   # Daftar lengkap endpoint API
@@ -66,7 +66,7 @@ mysql -u root -p < database/desadigital.sql
 
 *(Jika MySQL lokal tanpa password root, hapus `-p`).*
 
-Perintah ini akan otomatis membuat database `desadigital`, seluruh 13 tabel beserta relasinya, 16 jenis layanan E-Surat sesuai SOP, 4 kategori Market UMKM (`Buku`, `Dapur`, `Elektronik`, `Fashion`), profil desa placeholder, serta contoh berita, edukasi, demografi, dan APBDes (ditandai sebagai data simulasi).
+Perintah ini membuat database `desadigital`, tabel beserta relasinya, 16 jenis layanan E-Surat, profil desa placeholder, dan data demo. Data market, demografi, keuangan, serta konten lama masih tersedia pada skema untuk kompatibilitas, tetapi tidak ditampilkan pada antarmuka layanan saat ini.
 
 ## 5. Konfigurasi Environment
 
@@ -132,7 +132,7 @@ Buka browser dan akses: **http://localhost:5173**
 
 ## 8. Cara Pengujian Login User & Admin
 
-1. **Registrasi Warga:** Buka `/register`, masukkan NIK 16 digit yang valid dan unik, nama lengkap, nomor HP/WA aktif, alamat, dan password. Sistem otomatis membuat akun dengan role `user` dan mengarahkan ke `/user/dashboard`.
+1. **Registrasi Warga:** Buka `/register`, masukkan NIK 16 digit yang valid dan unik, nama lengkap, nomor HP/WA aktif, alamat, dan password. Setelah akun dibuat, warga harus login melalui `/login` untuk membuka layanan.
 2. **Login Satu Pintu (`/login`):**
    - Tidak ada pilihan role di halaman login. Role dibaca langsung dari database MySQL saat login.
    - Login dengan NIK warga -> otomatis diarahkan ke `/user/dashboard`.
@@ -144,11 +144,15 @@ Buka browser dan akses: **http://localhost:5173**
 
 ## 9. Daftar Endpoint API
 
-Lihat dokumentasi lengkap pada [docs/API_DOCUMENTATION.md](file:///d:/pa/docs/API_DOCUMENTATION.md).
+Lihat dokumentasi endpoint pada [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md). Endpoint yang tersedia mengikuti route yang dipasang di `backend/src/app.js`.
 
 ## 10. Catatan Keterbatasan & Integrasi Lanjutan
 
 - **E-Pajak:** Sesuai SOP, fitur E-Pajak berstatus **Belum Aktif / Dalam Pengembangan**, tidak memblokir layanan warga, dan tidak memproses transaksi pembayaran pajak.
+- **Template E-Surat:** Pembuatan PDF otomatis menunggu contoh format surat resmi dari desa. Aparatur saat ini masih mengunggah dokumen hasil secara manual.
+- **Tanda tangan elektronik:** Belum diaktifkan karena desa belum menggunakan tanda tangan digital.
+- **Pelaporan:** Dashboard menyediakan filter tanggal, grafik status, ekspor CSV yang dapat dibuka di Excel, dan cetak/simpan PDF melalui dialog browser.
+- **Penyimpanan berkas:** Metadata pengajuan tersimpan di MySQL; lampiran dan dokumen tersimpan pada folder server. Backup dan penyimpanan cloud perlu disiapkan pada tahap deployment.
 - **Verifikasi NIK Dukcapil & OTP WhatsApp:** Registrasi menggunakan validasi format 16 digit NIK dan input nomor HP aktif sesuai SOP, namun verifikasi eksternal ke API Dukcapil dan pengiriman OTP WhatsApp belum diintegrasikan.
 - **Market UMKM:** Pembelian dilakukan melalui kontak langsung penjual (WhatsApp) tanpa payment gateway fiktif.
 - **Data Simulasi:** Data demografi, APBDes, berita awal, dan produk simulasi bersifat contoh untuk demonstrasi hingga diperbarui aparat desa melalui Panel Admin.

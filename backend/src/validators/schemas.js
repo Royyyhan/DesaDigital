@@ -57,14 +57,25 @@ const adminUserStatusSchema = z.object({
   status: z.enum(['active', 'inactive']),
 });
 
+const suratUrgencySchema = z.enum(['Secepatnya', 'Besok', 'Dalam 3 hari', 'Tidak mendesak']);
+
 const suratCreateSchema = z.object({
   service_type_id: z.coerce.number().int().positive('Jenis layanan surat wajib dipilih.'),
   form_data: z.union([z.record(z.any()), z.string()]),
+  urgensi: suratUrgencySchema.default('Tidak mendesak'),
 });
 
 const suratStatusSchema = z.object({
   status: z.enum(['Diajukan', 'Sedang Ditinjau', 'Perlu Perbaikan', 'Disetujui', 'Ditolak', 'Selesai']),
   catatan_admin: z.string().trim().max(1000).optional().nullable(),
+}).superRefine((data, ctx) => {
+  if (['Perlu Perbaikan', 'Ditolak'].includes(data.status) && (data.catatan_admin || '').trim().length < 3) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['catatan_admin'],
+      message: 'Alasan wajib diisi minimal 3 karakter untuk meminta perbaikan atau menolak pengajuan.',
+    });
+  }
 });
 
 const emergencyCreateSchema = z.object({
@@ -163,6 +174,7 @@ module.exports = {
   adminUserUpdateSchema,
   adminUserStatusSchema,
   suratCreateSchema,
+  suratUrgencySchema,
   suratStatusSchema,
   emergencyCreateSchema,
   emergencyStatusSchema,

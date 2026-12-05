@@ -1,116 +1,70 @@
 const { pool } = require('../config/database');
-const { successResponse } = require('../utils/apiResponse');
+const { successResponse, errorResponse } = require('../utils/apiResponse');
 
-async function getUserDashboard(req, res, next) {
-  try {
-    const userId = req.user.id;
-
-    const [[suratStats]] = await pool.execute(
-      `SELECT
-         COUNT(*) AS total_surat,
-         SUM(CASE WHEN status IN ('Diajukan', 'Sedang Ditinjau', 'Perlu Perbaikan') THEN 1 ELSE 0 END) AS surat_proses,
-         SUM(CASE WHEN status IN ('Disetujui', 'Selesai') THEN 1 ELSE 0 END) AS surat_selesai
-       FROM surat_applications WHERE user_id = ?`,
-      [userId]
-    );
-
-    const [[emergencyStats]] = await pool.execute(
-      `SELECT COUNT(*) AS total_emergency,
-              SUM(CASE WHEN status IN ('Baru', 'Diproses') THEN 1 ELSE 0 END) AS emergency_aktif
-       FROM emergency_reports WHERE user_id = ?`,
-      [userId]
-    );
-
-    const [[complaintStats]] = await pool.execute(
-      `SELECT COUNT(*) AS total_complaints,
-              SUM(CASE WHEN status IN ('Baru', 'Sedang Diproses') THEN 1 ELSE 0 END) AS complaints_aktif
-       FROM complaints WHERE user_id = ?`,
-      [userId]
-    );
-
-    const [[productStats]] = await pool.execute(
-      `SELECT COUNT(*) AS total_products FROM products WHERE created_by = ?`,
-      [userId]
-    );
-
-    const [latestSurat] = await pool.execute(
-      `SELECT sa.id, sa.nomor_pengajuan, sa.status, sa.submitted_at, st.nama_layanan, st.kategori
-       FROM surat_applications sa
-       JOIN service_types st ON st.id = sa.service_type_id
-       WHERE sa.user_id = ?
-       ORDER BY sa.submitted_at DESC LIMIT 5`,
-      [userId]
-    );
-
-    const [announcements] = await pool.execute(
-      `SELECT id, kategori, judul, slug, ringkasan, gambar, published_at
-       FROM posts
-       WHERE status = 'published' AND kategori IN ('pengumuman', 'berita')
-       ORDER BY COALESCE(published_at, created_at) DESC
-       LIMIT 4`
-    );
-
-    return successResponse(res, {
-      message: 'Ringkasan dashboard warga berhasil diambil.',
-      data: {
-        summary: {
-          total_surat: Number(suratStats.total_surat || 0),
-          surat_proses: Number(suratStats.surat_proses || 0),
-          surat_selesai: Number(suratStats.surat_selesai || 0),
-          total_emergency: Number(emergencyStats.total_emergency || 0),
-          emergency_aktif: Number(emergencyStats.emergency_aktif || 0),
-          total_complaints: Number(complaintStats.total_complaints || 0),
-          complaints_aktif: Number(complaintStats.complaints_aktif || 0),
-          total_products: Number(productStats.total_products || 0),
-        },
-        latestSurat,
-        announcements,
-      },
-    });
-  } catch (err) {
-    next(err);
+function readDateRange(query) {
+  const from = String(query.from || '').trim();
+  const to = String(query.to || '').trim();
+  const isDate = (value) => {
+    if (!value) return true;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
+  if (!isDate(from) || !isDate(to) || (from && to && from > to)) {
+    const err = new Error('Rentang tanggal tidak valid.');
+    err.statusCode = 400;
+    throw err;
   }
+  return { from, to };
 }
 
-async function getAdminDashboard(_req, res, next) {
-  try {
-    const [[userStats]] = await pool.execute(
-      `SELECT
-         SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END) AS total_warga,
-         SUM(CASE WHEN role = 'user' AND status = 'active' THEN 1 ELSE 0 END) AS warga_aktif
-       FROM users`
-    );
+function dateConditions(column, range) {
+  const conditions = [];
+  const params = [];
+  if (range.from) {
+    conditions.push(`DATE(${column}) >= ?`);
+    params.push(range.from);
+  }
+  if (range.to) {
+    conditions.push(`DATE(${column}) <= ?`);
+    params.push(range.to);
+  }
+  return {
+    sql: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '',
+    params,
+  };
+}
 
-    const [[suratStats]] = await pool.execute(
-      `SELECT
-         COUNT(*) AS total_surat,
-         SUM(CASE WHEN status IN ('Diajukan', 'Sedang Ditinjau') THEN 1 ELSE 0 END) AS surat_menunggu
-       FROM surat_applications`
+async function getAdminDashboard(req, res, next) {
+  try {
+    const range = readDateRange(req.query);
+    const suratDate = dateConditions('sa.submitted_at', range);
+    const emergencyDate = dateConditions('er.created_at', range);
+    const complaintDate = dateConditions('c.created_at', range);
+    const auditDate = dateConditions('al.created_at', range);
+
+    const [suratStatsRows] = await pool.execute(
+      `SELECT COUNT(*) AS total, status, COUNT(*) AS jumlah
+       FROM surat_applications sa ${suratDate.sql} GROUP BY status WITH ROLLUP`,
+      suratDate.params
     );
+    const suratStatusRows = suratStatsRows.filter((row) => row.status !== null);
+    const totalSurat = suratStatusRows.reduce((sum, row) => sum + Number(row.jumlah || 0), 0);
+    const suratMenunggu = suratStatusRows
+      .filter((row) => ['Diajukan', 'Sedang Ditinjau', 'Perlu Perbaikan'].includes(row.status))
+      .reduce((sum, row) => sum + Number(row.jumlah || 0), 0);
 
     const [[emergencyStats]] = await pool.execute(
-      `SELECT COUNT(*) AS total_emergency,
-              SUM(CASE WHEN status = 'Baru' THEN 1 ELSE 0 END) AS emergency_baru
-       FROM emergency_reports`
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN status = 'Baru' THEN 1 ELSE 0 END) AS menunggu
+       FROM emergency_reports er ${emergencyDate.sql}`,
+      emergencyDate.params
     );
-
     const [[complaintStats]] = await pool.execute(
-      `SELECT COUNT(*) AS total_complaints,
-              SUM(CASE WHEN status IN ('Baru', 'Sedang Diproses') THEN 1 ELSE 0 END) AS complaints_terbuka
-       FROM complaints`
-    );
-
-    const [[productStats]] = await pool.execute(
-      `SELECT COUNT(*) AS total_products,
-              SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS products_pending
-       FROM products`
-    );
-
-    const [[postStats]] = await pool.execute(
-      `SELECT COUNT(*) AS total_posts,
-              SUM(CASE WHEN kategori = 'berita' THEN 1 ELSE 0 END) AS total_berita,
-              SUM(CASE WHEN kategori = 'edukasi' THEN 1 ELSE 0 END) AS total_edukasi
-       FROM posts`
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN status IN ('Baru', 'Sedang Diproses') THEN 1 ELSE 0 END) AS menunggu
+       FROM complaints c ${complaintDate.sql}`,
+      complaintDate.params
     );
 
     const [latestSurat] = await pool.execute(
@@ -118,59 +72,57 @@ async function getAdminDashboard(_req, res, next) {
        FROM surat_applications sa
        JOIN service_types st ON st.id = sa.service_type_id
        JOIN users u ON u.id = sa.user_id
-       ORDER BY sa.submitted_at DESC LIMIT 5`
+       ${suratDate.sql} ORDER BY sa.submitted_at DESC LIMIT 5`,
+      suratDate.params
     );
-
     const [latestEmergency] = await pool.execute(
       `SELECT er.id, er.judul, er.jenis_kejadian, er.lokasi, er.status, er.created_at, u.nama AS pelapor_nama
-       FROM emergency_reports er
-       JOIN users u ON u.id = er.user_id
-       ORDER BY er.created_at DESC LIMIT 5`
+       FROM emergency_reports er JOIN users u ON u.id = er.user_id
+       ${emergencyDate.sql} ORDER BY er.created_at DESC LIMIT 5`,
+      emergencyDate.params
     );
-
     const [latestComplaints] = await pool.execute(
       `SELECT c.id, c.judul, c.status, c.created_at, u.nama AS pelapor_nama
-       FROM complaints c
-       JOIN users u ON u.id = c.user_id
-       ORDER BY c.created_at DESC LIMIT 5`
+       FROM complaints c JOIN users u ON u.id = c.user_id
+       ${complaintDate.sql} ORDER BY c.created_at DESC LIMIT 5`,
+      complaintDate.params
     );
-
     const [auditLogs] = await pool.execute(
-      `SELECT al.*, u.nama AS actor_nama
-       FROM audit_logs al
-       LEFT JOIN users u ON u.id = al.user_id
-       ORDER BY al.created_at DESC LIMIT 8`
+      `SELECT al.id, al.aktivitas, al.tabel_terkait, al.record_id, al.deskripsi, al.created_at,
+              u.nama AS actor_nama
+       FROM audit_logs al LEFT JOIN users u ON u.id = al.user_id
+       ${auditDate.sql} ORDER BY al.created_at DESC LIMIT 20`,
+      auditDate.params
     );
-
-    const [suratByStatus] = await pool.execute(
-      `SELECT status, COUNT(*) AS jumlah FROM surat_applications GROUP BY status`
+    const [emergencyByStatus] = await pool.execute(
+      `SELECT status, COUNT(*) AS jumlah FROM emergency_reports er ${emergencyDate.sql} GROUP BY status`,
+      emergencyDate.params
+    );
+    const [complaintsByStatus] = await pool.execute(
+      `SELECT status, COUNT(*) AS jumlah FROM complaints c ${complaintDate.sql} GROUP BY status`,
+      complaintDate.params
     );
 
     return successResponse(res, {
-      message: 'Statistik dashboard admin berhasil diambil.',
+      message: 'Ringkasan layanan berhasil diambil.',
       data: {
+        range,
         stats: {
-          total_warga: Number(userStats.total_warga || 0),
-          warga_aktif: Number(userStats.warga_aktif || 0),
-          total_surat: Number(suratStats.total_surat || 0),
-          surat_menunggu: Number(suratStats.surat_menunggu || 0),
-          total_emergency: Number(emergencyStats.total_emergency || 0),
-          emergency_baru: Number(emergencyStats.emergency_baru || 0),
-          total_complaints: Number(complaintStats.total_complaints || 0),
-          complaints_terbuka: Number(complaintStats.complaints_terbuka || 0),
-          total_products: Number(productStats.total_products || 0),
-          products_pending: Number(productStats.products_pending || 0),
-          total_posts: Number(postStats.total_posts || 0),
-          total_berita: Number(postStats.total_berita || 0),
-          total_edukasi: Number(postStats.total_edukasi || 0),
+          total_surat: totalSurat,
+          surat_menunggu: suratMenunggu,
+          total_emergency: Number(emergencyStats.total || 0),
+          emergency_baru: Number(emergencyStats.menunggu || 0),
+          total_complaints: Number(complaintStats.total || 0),
+          complaints_terbuka: Number(complaintStats.menunggu || 0),
         },
         charts: {
-          suratByStatus,
+          suratByStatus: suratStatusRows.map(({ status, jumlah }) => ({ status, jumlah: Number(jumlah) })),
+          emergencyByStatus: emergencyByStatus.map(({ status, jumlah }) => ({ status, jumlah: Number(jumlah) })),
+          complaintsByStatus: complaintsByStatus.map(({ status, jumlah }) => ({ status, jumlah: Number(jumlah) })),
           layananPerbandingan: [
-            { nama: 'E-Surat', jumlah: Number(suratStats.total_surat || 0) },
-            { nama: 'Emergency', jumlah: Number(emergencyStats.total_emergency || 0) },
-            { nama: 'E-Complain', jumlah: Number(complaintStats.total_complaints || 0) },
-            { nama: 'Market UMKM', jumlah: Number(productStats.total_products || 0) },
+            { nama: 'E-Surat', jumlah: totalSurat },
+            { nama: 'Emergensi', jumlah: Number(emergencyStats.total || 0) },
+            { nama: 'E-Complain', jumlah: Number(complaintStats.total || 0) },
           ],
         },
         latestSurat,
@@ -184,8 +136,50 @@ async function getAdminDashboard(_req, res, next) {
   }
 }
 
-module.exports = {
-  getUserDashboard,
-  getAdminDashboard,
-};
+async function exportAdminReport(req, res, next) {
+  try {
+    const range = readDateRange(req.query);
+    const suratDate = dateConditions('sa.submitted_at', range);
+    const emergencyDate = dateConditions('er.created_at', range);
+    const complaintDate = dateConditions('c.created_at', range);
+    const [suratRows] = await pool.execute(
+      `SELECT 'E-Surat' AS layanan, sa.urgensi,
+              sa.nomor_pengajuan AS nomor,
+              u.nama AS warga, u.nik, st.nama_layanan AS rincian,
+              sa.status, sa.submitted_at AS tanggal
+       FROM surat_applications sa JOIN users u ON u.id = sa.user_id
+       JOIN service_types st ON st.id = sa.service_type_id
+       ${suratDate.sql}`,
+      suratDate.params
+    );
+    const [emergencyRows] = await pool.execute(
+      `SELECT 'Emergensi' AS layanan, CONCAT('EMG-', er.id) AS nomor,
+              u.nama AS warga, u.nik, CONCAT(er.judul, ' — ', er.lokasi) AS rincian,
+              er.status, er.created_at AS tanggal
+       FROM emergency_reports er JOIN users u ON u.id = er.user_id
+       ${emergencyDate.sql}`,
+      emergencyDate.params
+    );
+    const [complaintRows] = await pool.execute(
+      `SELECT 'E-Complain' AS layanan, CONCAT('CMP-', c.id) AS nomor,
+              u.nama AS warga, u.nik, c.judul AS rincian,
+              c.status, c.created_at AS tanggal
+       FROM complaints c JOIN users u ON u.id = c.user_id
+       ${complaintDate.sql}`,
+      complaintDate.params
+    );
+    const data = [...suratRows, ...emergencyRows, ...complaintRows]
+      .sort((a, b) => new Date(b.tanggal) - new Date(a.tanggal));
+    return successResponse(res, {
+      message: 'Data laporan layanan berhasil disiapkan.',
+      data: { range, rows: data },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
 
+module.exports = {
+  getAdminDashboard,
+  exportAdminReport,
+};
